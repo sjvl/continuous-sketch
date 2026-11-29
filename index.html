@@ -45,15 +45,17 @@
   #prev { display:block; width:100%; height:auto; background:#fff; border-radius:4px; box-shadow:0 0 0 1px #e4e4e4; }
   .prevhint { font-size:11px; color:#999; margin:8px 0 0 !important; }
   @media (max-width: 1000px){
-    /* mobile : photo → dessin → image traitée → size → réglages */
+    /* mobile : (pas de titre) dessin → boutons photo → image traitée → size → réglages */
     .app{ display:flex; flex-direction:column; height:auto; }
-    aside, aside.right{ display:contents; }
-    .capture, .settings{ background:#fff; padding:20px; }
-    .capture{ order:1; border-bottom:1px solid var(--line); }
+    aside, aside.right, .capture{ display:contents; }
+    .intro, .settings{ background:#fff; padding:20px; }
+    .intro{ display:none; }
     main{ order:2; }
-    #prevCard{ order:3; }
-    #panel{ order:4; }
-    .settings{ order:5; border-top:1px solid var(--line); margin-top:16px; }
+    .shoot{ order:3; align-self:center; width:calc(100% - 32px); max-width:360px; margin-bottom:16px; }
+    .shoot .btns{ margin-top:0; }
+    #prevCard{ order:4; }
+    #panel{ order:5; }
+    .settings{ order:6; border-top:1px solid var(--line); margin-top:16px; }
     #prevCard, #panel{ align-self:center; width:calc(100% - 32px); max-width:360px; margin-bottom:16px; }
     #out{ height:auto; width:100%; }
     #flip{ display:inline-block; }
@@ -64,9 +66,12 @@
 <div class="app">
   <aside>
     <div class="capture">
+    <div class="intro">
     <h1>Continuous Sketch</h1>
     <p class="sub">Une seule ligne continue, à partir d'une photo webcam. · v17</p>
+    </div>
 
+    <div class="shoot">
     <div class="btns">
       <button id="startCam" class="primary">Activer la webcam</button>
       <button id="snap" disabled>📸 Prendre la photo</button>
@@ -74,6 +79,7 @@
     </div>
     <p class="err" id="err" hidden style="margin-top:8px"></p>
     <p class="sub" style="margin-top:8px"><label class="file">…ou importer une image (sur téléphone : prendre une photo)<input id="file" type="file" accept="image/*" hidden></label></p>
+    </div>
     </div>
 
     <div class="settings">
