@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Continuous Sketch — Webcam</title>
+<style>
+  :root { --ink:#111; --bg:#f6f5f2; --line:#ddd; --muted:#777; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  .app { display:grid; grid-template-columns: 300px 1fr 280px; height:100vh; }
+  aside.right { border-right:none; border-left:1px solid var(--line); display:flex; flex-direction:column; gap:16px; }
+  aside { border-right:1px solid var(--line); padding:20px; background:#fff; overflow:auto; }
+  h1 { font-size:20px; margin:0 0 4px; letter-spacing:-.01em; }
+  .sub { color:var(--muted); font-size:12px; margin:0 0 18px; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:22px 0 10px; }
+  .row { display:grid; grid-template-columns: 110px 1fr 46px; align-items:center; gap:8px; margin:8px 0; font-size:13px; }
+  .row input[type=range] { width:100%; accent-color: var(--ink); }
+  .row:has(select) { grid-template-columns:110px 1fr; }
+  select { font:inherit; font-size:12px; padding:3px 4px; border:1px solid var(--line); border-radius:6px; background:#fff; width:100%; }
+  .row output { text-align:right; font-variant-numeric: tabular-nums; color:#333; }
+  .row.check { grid-template-columns: 110px 1fr; }
+  button { font:inherit; font-size:13px; border:1px solid var(--ink); background:#fff; color:var(--ink); padding:9px 12px; border-radius:999px; cursor:pointer; }
+  button.primary { background:var(--ink); color:#fff; }
+  button:disabled { opacity:.4; cursor:default; }
+  .btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  main { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; gap:10px; overflow:auto; }
+  .stage { display:flex; gap:20px; flex-wrap:wrap; justify-content:center; align-items:flex-start; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .card p { margin:0 0 8px; font-size:12px; color:var(--muted); }
+  video { width:100%; aspect-ratio:4/3; object-fit:cover; border-radius:6px; transform:scaleX(-1); background:#222; display:block; }
+  video[hidden], .err[hidden] { display:none; }
+  #flip { display:none; padding:8px 12px; }
+  #out { display:block; width:auto; height:auto; max-height:calc(100vh - 80px); max-width:100%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.08), 0 0 0 1px #ddd; }
+  .stats { font-size:12px; color:var(--muted); font-variant-numeric: tabular-nums; }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:14px; padding:14px 18px; min-width:200px; }
+  .panel dl { margin:0; display:grid; grid-template-columns:auto auto; gap:10px 24px; }
+  .panel dt { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size:11px; letter-spacing:.14em; color:#888; text-transform:uppercase; align-self:center; }
+  .panel dd { margin:0; text-align:right; font-weight:600; font-size:15px; font-variant-numeric: tabular-nums; }
+  .panel .time { margin-top:10px; font-size:11px; color:#999; text-align:right; }
+  .err { color:#b00; font-size:13px; max-width:320px; }
+  label.file { font-size:12px; color:var(--muted); cursor:pointer; text-decoration:underline; }
+  input[type=color] { width:100%; height:26px; border:none; background:none; padding:0; }
+  .panel { min-width:0; }
+  #prev { display:block; width:100%; height:auto; background:#fff; border-radius:4px; box-shadow:0 0 0 1px #e4e4e4; }
+  .prevhint { font-size:11px; color:#999; margin:8px 0 0 !important; }
+  @media (max-width: 1000px){
+    /* mobile : photo → dessin → image traitée → size → réglages */
+    .app{ display:flex; flex-direction:column; height:auto; }
+    aside, aside.right{ display:contents; }
+    .capture, .settings{ background:#fff; padding:20px; }
+    .capture{ order:1; border-bottom:1px solid var(--line); }
+    main{ order:2; }
+    #prevCard{ order:3; }
+    #panel{ order:4; }
+    .settings{ order:5; border-top:1px solid var(--line); margin-top:16px; }
+    #prevCard, #panel{ align-self:center; width:calc(100% - 32px); max-width:360px; margin-bottom:16px; }
+    #out{ height:auto; width:100%; }
+    #flip{ display:inline-block; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="capture">
+    <h1>Continuous Sketch</h1>
+    <p class="sub">Une seule ligne continue, à partir d'une photo webcam. · v17</p>
+
+    <div class="btns">
+      <button id="startCam" class="primary">Activer la webcam</button>
+      <button id="snap" disabled>📸 Prendre la photo</button>
+      <button id="flip" disabled title="Changer de caméra" aria-label="Changer de caméra"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block"><path d="M3 7h3l2-3h8l2 3h3v12H3z"/><path d="M15.5 11.5A3.5 3.5 0 0 0 9 10.6"/><path d="M8.5 14.5A3.5 3.5 0 0 0 15 15.4"/><path d="M9 8.5v2.1h2.1"/><path d="M15 17.5v-2.1h-2.1"/></svg></button>
+    </div>
+    <p class="err" id="err" hidden style="margin-top:8px"></p>
+    <p class="sub" style="margin-top:8px"><label class="file">…ou importer une image (sur téléphone : prendre une photo)<input id="file" type="file" accept="image/*" hidden></label></p>
+    </div>
+
+    <div class="settings">
+    <h2>Image</h2>
+    <div class="row"><span>Luminosité</span><input type="range" id="brightness" min="-100" max="100" value="0"><output></output></div>
+    <div class="row"><span>Contraste</span><input type="range" id="contrast" min="-100" max="100" value="8"><output></output></div>
+    <div class="row"><span>Point noir</span><input type="range" id="black" min="0" max="100" value="0"><output></output></div>
+    <div class="row"><span>Point blanc</span><input type="range" id="white" min="0" max="100" value="100"><output></output></div>
+    <div class="row"><span>Gamma</span><input type="range" id="gamma" min="0.2" max="3" step="0.05" value="1"><output></output></div>
+    <div class="row check"><span>Inverser</span><input type="checkbox" id="invert"></div>
+    <div class="row check" title="Garde seulement la personne et remplace le décor par du blanc (détection locale, rien n'est envoyé)"><span>Détourer</span><label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted)"><input type="checkbox" id="cutout"><span id="cutoutState">garder la personne</span></label></div>
+
+    <h2>Page</h2>
+    <div class="row"><span>Format</span><select id="orient"><option value="a4p">A4 portrait (210 × 297)</option><option value="a4l">A4 paysage (297 × 210)</option><option value="a5p">A5 portrait (148 × 210)</option><option value="a5l">A5 paysage (210 × 148)</option></select></div>
+    <div class="row"><span>Cadrage</span><select id="fit"><option value="cover">Remplir (recadre)</option><option value="contain">Ajuster (photo entière)</option><option value="art160">160 mm (original)</option></select></div>
+    <div class="row"><span>Marge</span><input type="range" id="margin" min="0" max="40" step="1" value="10"><output></output></div>
+
+    <h2>Apparence</h2>
+    <div class="row"><span>Couleur</span><input type="color" id="color" value="#151515"><output></output></div>
+    <div class="row" title="Épaisseur du trait à l'affichage et à l'export. Ne change pas le tracé."><span>Épaisseur</span><input type="range" id="width" min="0.05" max="2" step="0.05" value="0.35"><output></output></div>
+
+    <h2>Continuous Sketch</h2>
+    <div class="row" title="Encre déposée par mm de trait pour le calcul : plus lourd = ligne plus courte, moins d'ancrages. Ne change pas l'épaisseur affichée."><span>Poids</span><input type="range" id="weight" min="0.05" max="2" step="0.05" value="0.35"><output></output></div>
+    <div class="row" title="Plus de passages superposés dans les ombres"><span>Density</span><input type="range" id="density" min="10" max="150" value="85"><output></output></div>
+    <div class="row" title="Suit plus finement les détails de l'image"><span>Image Fidelity</span><input type="range" id="fidelity" min="0" max="100" value="75"><output></output></div>
+    <div class="row" title="Taille des gestes (mm)"><span>Gesture Size</span><input type="range" id="gesture" min="2" max="30" step="0.5" value="6"><output></output></div>
+    <div class="row" title="Caractère dessiné à la main"><span>Looseness</span><input type="range" id="loose" min="0" max="100" value="60"><output></output></div>
+    <div class="row" title="Change le tracé sans changer l'image"><span>Seed</span><input type="range" id="seed" min="1" max="100" step="1" value="1"><output></output></div>
+
+    <div class="btns">
+      <button id="reset" title="Luminosité 0 · Contraste 8 · Noir 0 · Blanc 100 · Gamma 1 · A4 portrait · Remplir · Marge 10mm · Couleur #151515 · Épaisseur 0.35mm · Poids 0.35mm · Density 85 · Fidelity 75 · Gesture 6mm · Looseness 60 · Seed 1">Réglages par défaut</button>
+      <button id="preset1" class="primary" title="Contraste 33 · Point blanc 94 · A4 portrait · Remplir · Marge 10mm · Épaisseur 0.2mm · Poids 0.35mm · Density 100 · Fidelity 100 · Gesture 14.5mm · Looseness 60 · Seed 20">Mon preset</button>
+      <button id="dlSvg" disabled>Télécharger SVG</button>
+      <button id="dlPng" disabled>PNG</button>
+    </div>
+    </div>
+  </aside>
+
+  <main>
+    <canvas id="out" width="1050" height="1485"></canvas>
+    <p class="stats" id="stats">Prends une photo ou importe une image pour commencer.</p>
+  </main>
+
+  <aside class="right">
+    <div class="panel" id="panel">
+      <dl>
+        <dt>Size</dt><dd id="stSize">210 × 297 mm</dd>
+        <dt>Paths</dt><dd id="stPaths">–</dd>
+        <dt>Anchors</dt><dd id="stAnchors">–</dd>
+        <dt>Pen-ups</dt><dd id="stPenups">–</dd>
+      </dl>
+      <div class="time" id="stTime"></div>
+    </div>
+    <video id="video" autoplay playsinline muted hidden></video>
+    <div class="card" id="prevCard">
+      <p id="prevLabel">Image traitée</p>
+      <canvas id="prev" width="240" height="320"></canvas>
+      <p class="prevhint" id="prevHint">Ce que voit l'algorithme : noir et blanc, réglages Image, détourage et cadrage de la page.</p>
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const DEFAULTS = { brightness:0, contrast:8, black:0, white:100, gamma:1, invert:false,
+                     orient:'a4p', fit:'cover', margin:10, color:'#151515', width:0.35, weight:0.35, density:85, fidelity:75, gesture:6, loose:60, seed:1 };
+  const PAGE_MM = 119;      // largeur du dessin en mm (sert pour Gesture Size / épaisseur)
+  const WORK_W = 300;       // résolution d'analyse
+
+  let srcCanvas = null;     // photo capturée
+  let lastPath = null;
+  let srcStamp = 0;
+
+  // ---------- UI ----------
+  const controls = Object.keys(DEFAULTS);
+  function fmt(id, v){
+    if (id==='gesture' || id==='width' || id==='weight' || id==='margin') return v+'mm';
+    if (id==='gamma') return (+v).toFixed(2);
+    if (id==='seed' || id==='color') return v;
+    return v+'%';
+  }
+  function readParams(){
+    const p = {};
+    for (const k of controls){
+      const el = $(k);
+      p[k] = el.type==='checkbox' ? el.checked : (el.type==='color' || el.tagName==='SELECT' ? el.value : parseFloat(el.value));
+    }
+    return p;
+  }
+  function syncOutputs(){
+    for (const k of controls){
+      const el = $(k); const o = el.parentElement.querySelector('output');
+      if (o) o.textContent = el.tagName==='SELECT' ? '' : el.type==='color' ? el.value : fmt(k, el.value);
+    }
+  }
+  let t = null;
+  function schedule(){ syncOutputs(); clearTimeout(t); t = setTimeout(render, 60); }
+  controls.forEach(k => { $(k).addEventListener('input', schedule); $(k).addEventListener('change', schedule); });
+  function applyPreset(P){
+    for (const k of controls){ const el=$(k); const v = (k in P) ? P[k] : DEFAULTS[k]; if (el.type==='checkbox') el.checked=v; else el.value=v; }
+    schedule();
+  }
+  const MON_PRESET = { brightness:0, contrast:33, black:0, white:94, gamma:1, invert:false,
+                       orient:'a4p', fit:'cover', margin:10, color:'#151515', width:0.2,
+                       weight:0.35, density:100, fidelity:100, gesture:14.5, loose:60, seed:20 };
+  $('reset').onclick = () => applyPreset(DEFAULTS);
+  $('preset1').onclick = () => applyPreset(MON_PRESET);
+  syncOutputs();
+
+  // ---------- Webcam ----------
+  const video = $('video');
+  let facing = 'user', mirror = true;   // caméra avant par défaut ; miroir seulement pour celle-ci
+  async function startStream(){
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      $('err').hidden = false;
+      $('err').textContent = "Ce navigateur ne donne pas accès à la webcam ici. Ouvre le fichier HTML dans Chrome, ou importe une photo.";
+      return;
+    }
+    try {
+      if (video.srcObject) video.srcObject.getTracks().forEach(tr => tr.stop());
+      const stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ideal:facing}, width:{ideal:1280}, height:{ideal:960} }, audio:false });
+      video.srcObject = stream;
+      const fm = stream.getVideoTracks()[0]?.getSettings().facingMode;
+      mirror = fm ? fm !== 'environment' : facing === 'user';
+      $('snap').disabled = false; $('flip').disabled = false; $('err').hidden = true;
+      $('startCam').textContent = 'Webcam active'; $('startCam').disabled = true;
+    } catch(e) {
+      $('err').hidden = false;
+      const framed = window.self !== window.top;
+      $('err').textContent = framed
+        ? "La webcam est bloquée dans cet aperçu (" + e.name + "). Télécharge le fichier HTML et ouvre-le directement dans Chrome pour utiliser la webcam, ou importe une photo."
+        : "Impossible d'accéder à la webcam (" + e.name + "). Vérifie que le navigateur a le droit d'utiliser la caméra (icône dans la barre d'adresse, et Réglages Système › Confidentialité › Caméra sur Mac), ou importe une photo.";
+    }
+  }
+  $('startCam').onclick = startStream;
+  $('flip').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; startStream(); };
+  $('snap').onclick = () => {
+    const c = document.createElement('canvas');
+    c.width = video.videoWidth; c.height = video.videoHeight;
+    const g = c.getContext('2d');
+    if (mirror){ g.translate(c.width,0); g.scale(-1,1); }   // effet miroir comme l'aperçu (caméra avant)
+    g.drawImage(video,0,0);
+    setSource(c);
+  };
+  $('file').onchange = e => {
+    const f = e.target.files[0]; if (!f) return;
+    const img = new Image();
+    img.onload = () => { const c=document.createElement('canvas'); c.width=img.width; c.height=img.height; c.getContext('2d').drawImage(img,0,0); setSource(c); };
+    img.src = URL.createObjectURL(f);
+  };
+
+  // ---------- Détourage (MediaPipe Selfie Segmentation, en local dans le navigateur) ----------
+  let srcOriginal = null;
+  const MP_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/';
+  let segmenter = null, segBase = null;
+  function loadScript(url){ return new Promise((ok, ko) => { const s=document.createElement('script'); s.src=url; s.crossOrigin='anonymous'; s.onload=ok; s.onerror=()=>ko(new Error('script')); document.head.appendChild(s); }); }
+  async function getSegmenter(){
+    if (segmenter) return segmenter;
+    // fichiers servis avec la page si possible, sinon depuis le CDN jsDelivr
+    const bases = location.protocol.startsWith('http') ? ['./mp/', MP_CDN] : [MP_CDN];
+    for (const base of bases){
+      try {
+        if (!window.SelfieSegmentation) await loadScript(base + 'selfie_segmentation.js');
+        // sur claude.ai, le modèle est servi sous un autre nom (extensions limitées)
+        const alias = base === './mp/' ? { 'selfie_segmentation.tflite':'model.tflite.wasm', 'selfie_segmentation_landscape.tflite':'model_landscape.tflite.wasm', 'selfie_segmentation.binarypb':'graph.binarypb.wasm' } : {};
+        const seg = new window.SelfieSegmentation({ locateFile: f => base + (alias[f] || f) });
+        seg.setOptions({ modelSelection: 0, selfieMode: false });
+        await seg.initialize();
+        segmenter = seg; segBase = base; return seg;
+      } catch(e){ console.warn('segmentation', base, e); }
+    }
+    throw new Error('indisponible');
+  }
+  function segmentMask(seg, canvas){
+    return new Promise((ok, ko) => {
+      const timer = setTimeout(() => ko(new Error('délai dépassé')), 20000);
+      seg.onResults(r => { clearTimeout(timer); ok(r.segmentationMask); });
+      seg.send({ image: canvas }).catch(e => { clearTimeout(timer); ko(e); });
+    });
+  }
+  async function applyCutout(c){
+    const seg = await getSegmenter();
+    const mask = await segmentMask(seg, c);
+    const outC = document.createElement('canvas'); outC.width = c.width; outC.height = c.height;
+    const g = outC.getContext('2d');
+    // masque légèrement adouci, puis la photo seulement là où il y a la personne, sur fond blanc
+    g.filter = `blur(${Math.max(1, Math.round(c.width/400))}px)`;
+    g.drawImage(mask, 0, 0, c.width, c.height);
+    g.filter = 'none';
+    g.globalCompositeOperation = 'source-in';
+    g.drawImage(c, 0, 0);
+    g.globalCompositeOperation = 'destination-over';
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    g.globalCompositeOperation = 'source-over';
+    return outC;
+  }
+  let cutoutJob = 0;
+  async function setSource(c){
+    srcOriginal = c;
+    const job = ++cutoutJob;
+    if ($('cutout').checked){
+      $('cutoutState').textContent = 'détourage…';
+      try {
+        const cut = await applyCutout(c);
+        if (job !== cutoutJob) return;
+        srcCanvas = cut; $('cutoutState').textContent = 'garder la personne ✓';
+      } catch(e){
+        if (job !== cutoutJob) return;
+        srcCanvas = c;
+        $('cutoutState').textContent = 'indisponible ici';
+        $('stats').textContent = "Le détourage n'a pas pu se charger dans cette page. Ouvre le fichier HTML dans Chrome (avec Internet).";
+      }
+    } else {
+      srcCanvas = c; $('cutoutState').textContent = 'garder la personne';
+    }
+    srcStamp++; render();
+  }
+
+  $('cutout').addEventListener('change', () => { if (srcOriginal) setSource(srcOriginal); else if ($('cutout').checked) getSegmenter().catch(()=>{}); });
+
+  // ---------- Utilitaires ----------
+  function mulberry32(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
+  const clamp = (v,a,b) => v<a?a:v>b?b:v;
+
+  // Bruit de valeur 1D lisse (pour le tremblement de la main)
+  function makeNoise(rand){
+    const N=256, v=new Float32Array(N); for(let i=0;i<N;i++) v[i]=rand()*2-1;
+    return x => { const i=Math.floor(x), f=x-i, s=f*f*(3-2*f); return v[i&255]*(1-s)+v[(i+1)&255]*s; };
+  }
+
+  // ---------- Moteur Continuous Sketch ----------
+  // Principe (même approche que l'original, réimplémentée) :
+  //  • l'image (tenant dans un carré de 160 mm, centrée sur l'A4) est découpée en grille ;
+  //    chaque case a une quantité d'encre à recevoir = noirceur^1.35 ;
+  //  • la longueur totale de ligne est fixée pour que l'encre déposée (longueur × épaisseur)
+  //    corresponde à cette noirceur, × Density ;
+  //  • un champ de direction (le long des contours) est calculé ; Image Fidelity y fait coller le trait ;
+  //  • à chaque pas, on essaie plusieurs courbes de Bézier (vers la zone la plus en manque,
+  //    le long des contours, ou au hasard, de longueur ≈ Gesture Size) et on garde celle qui passe
+  //    le plus dans l'encre restante sans traverser de blanc ; puis on retire l'encre déposée.
+  const ART_MM = 160;
+  const PAGES = { a4p:[210,297], a4l:[297,210], a5p:[148,210], a5l:[210,148] };
+  const pageSize = p => PAGES[p.orient] || PAGES.a4p;
+
+  function toneAdjuster(p){
+    const br = clamp(p.brightness/100,-1,1), ct = Math.max(0, 1+p.contrast/100);
+    const bp = clamp(p.black/100,0,0.98), wp = clamp(p.white/100, bp+0.01, 1), ig = 1/clamp(p.gamma,0.1,5);
+    return L => {
+      let v = clamp((L + br - 0.5)*ct + 0.5, 0, 1);
+      v = clamp((v-bp)/(wp-bp), 0, 1);
+      v = Math.pow(v, ig);
+      return p.invert ? 1-v : v;
+    };
+  }
+
+  function bez(a,b,c,d,t){
+    const u=1-t, k0=u*u*u, k1=3*u*u*t, k2=3*u*t*t, k3=t*t*t;
+    return { x:k0*a.x+k1*b.x+k2*c.x+k3*d.x, y:k0*a.y+k1*b.y+k2*c.y+k3*d.y };
+  }
+
+  // cadrage : quelle partie de la photo est utilisée, et où elle va sur la page
+  function frameGeometry(p, SW, SH){
+    const [PW, PH] = pageSize(p), m = clamp(p.margin, 0, 60);
+    const aw = Math.max(10, PW-2*m), ah = Math.max(10, PH-2*m);
+    let sx0 = 0, sy0 = 0, sW = SW, sH = SH, rw, rh;
+    if (p.fit === 'cover'){
+      rw = aw; rh = ah;
+      const want = aw/ah;
+      if (SW/SH > want){ sW = SH*want; sx0 = (SW-sW)/2; } else { sH = SW/want; sy0 = (SH-sH)/2; }
+    } else {
+      const aspect = SW/SH;
+      const box = p.fit === 'art160' ? [Math.min(ART_MM, aw), Math.min(ART_MM, ah)] : [aw, ah];
+      rw = Math.min(box[0], box[1]*aspect); rh = rw/aspect;
+    }
+    return { PW, PH, sx0, sy0, sW, sH, rw, rh, offX:(PW-rw)/2, offY:(PH-rh)/2 };
+  }
+
+  // ---------- Aperçu de l'image traitée ----------
+  const prev = $('prev'), pg = prev.getContext('2d', { willReadFrequently:true });
+  function drawPreview(source, p){
+    if (!source) return;
+    const SW = source.videoWidth || source.width, SH = source.videoHeight || source.height;
+    if (!SW || !SH) return;
+    const { sx0, sy0, sW, sH, rw, rh } = frameGeometry(p, SW, SH);
+    const W = 240, H = Math.max(1, Math.round(W*rh/rw));
+    if (prev.width !== W || prev.height !== H){ prev.width = W; prev.height = H; }
+    pg.save();
+    const flipX = source === video && mirror;
+    if (flipX){ pg.translate(W,0); pg.scale(-1,1); }   // miroir comme la photo prise
+    pg.drawImage(source, flipX ? SW-sx0-sW : sx0, sy0, sW, sH, 0, 0, W, H);
+    pg.restore();
+    const im = pg.getImageData(0,0,W,H), d = im.data, adj = toneAdjuster(p);
+    for (let i=0;i<d.length;i+=4){
+      const v = Math.round(adj((0.2126*d[i]+0.7152*d[i+1]+0.0722*d[i+2])/255)*255);
+      d[i]=d[i+1]=d[i+2]=v; d[i+3]=255;
+    }
+    pg.putImageData(im,0,0);
+  }
+  // en direct depuis la webcam tant qu'aucune photo n'est prise
+  let liveLast = 0;
+  function liveLoop(t){
+    if (video.srcObject && !srcOriginal && t - liveLast > 80){ liveLast = t; drawPreview(video, readParams()); }
+    requestAnimationFrame(liveLoop);
+  }
+  requestAnimationFrame(liveLoop);
+
+  function sketch(p){
+    const rand = mulberry32(Math.round(p.seed)*7919 + 3);
+    const density = clamp(p.density,10,150)/100, fid = clamp(p.fidelity,0,100)/100, loose = clamp(p.loose,0,100)/100;
+    const G = clamp(p.gesture,2,30), sw = Math.max(0.05, p.weight);
+    const SW = srcCanvas.width, SH = srcCanvas.height;
+    const { PW, PH, sx0, sy0, sW, sH, rw, rh, offX, offY } = frameGeometry(p, SW, SH);
+
+    // grille de tons
+    const res = Math.round(256 + fid*128);
+    const cols = Math.max(2, Math.round(res*rw/Math.max(rw,rh))), rows = Math.max(2, Math.round(res*rh/Math.max(rw,rh)));
+    const cw = rw/cols, ch = rh/rows, cA = cw*ch;
+    const px = srcCanvas.getContext('2d').getImageData(0,0,SW,SH).data;
+    const adj = toneAdjuster(p);
+    const tone = new Float32Array(cols*rows);
+    for (let y=0;y<rows;y++) for (let x=0;x<cols;x++){
+      let s=0;
+      for (const oy of [0.25,0.75]) for (const ox of [0.25,0.75]){
+        const ix = Math.min(SW-1, (sx0 + (x+ox)/cols*sW)|0), iy = Math.min(SH-1, (sy0 + (y+oy)/rows*sH)|0), k=(iy*SW+ix)*4;
+        s += (1 - adj((0.2126*px[k]+0.7152*px[k+1]+0.0722*px[k+2])/255)) * 0.25;
+      }
+      tone[y*cols+x] = Math.pow(s, 1.35);
+    }
+
+    // champ de direction (tenseur de structure) : angle le long des contours + force
+    const T = (x,y) => tone[clamp(y,0,rows-1)*cols + clamp(x,0,cols-1)];
+    const dir = new Float32Array(cols*rows), str = new Float32Array(cols*rows);
+    for (let y=0;y<rows;y++) for (let x=0;x<cols;x++){
+      let a=0,b=0,c=0;
+      for (let j=-1;j<=1;j++) for (let i=-1;i<=1;i++){
+        const gx = T(x+i+1,y+j)-T(x+i-1,y+j), gy = T(x+i,y+j+1)-T(x+i,y+j-1);
+        a+=gx*gx; b+=gx*gy; c+=gy*gy;
+      }
+      dir[y*cols+x] = 0.5*Math.atan2(2*b, a-c) + Math.PI/2;
+      str[y*cols+x] = Math.min(1, Math.sqrt(a+c)*2);
+    }
+    // les contours reçoivent un peu plus d'encre avec la fidélité
+    let total = 0;
+    const rem = new Float32Array(cols*rows);
+    for (let i=0;i<tone.length;i++){
+      tone[i] = Math.min(1, tone[i] + fid*str[i]*Math.sqrt(tone[i])*0.25);
+      rem[i] = tone[i]; total += tone[i];
+    }
+    const prio = i => rem[i]/Math.max(0.08, tone[i]);
+    const cellOf = q => clamp((q.y/ch)|0,0,rows-1)*cols + clamp((q.x/cw)|0,0,cols-1);
+    const centre = i => ({ x:(i%cols+0.5)*cw, y:(((i/cols)|0)+0.5)*ch });
+    const inRect = (x,y) => ({ x:clamp(x,0,rw), y:clamp(y,0,rh) });
+    const along = (i, h) => dir[i] + (Math.cos(dir[i]-h) < 0 ? Math.PI : 0);
+
+    // départ : case la plus sombre (avec un peu d'aléa)
+    let start = 0, bs = -1;
+    for (let i=0;i<tone.length;i++){ const v = tone[i]*(0.85+0.15*rand()); if (v>bs){bs=v; start=i;} }
+    let cur = centre(start), head = rand()*Math.PI*2, drawn = 0;
+    const goal = total*cA*density/sw;               // longueur de trait (mm) pour reproduire les tons
+    const minStep = Math.max(0.08, Math.min(cw,ch)*0.65);
+    const segs = [];
+
+    while (drawn < goal && segs.length < 160000 && total > 0.01){
+      // cible : la case la plus « en manque », pas trop loin
+      let tgt = cur, ts = -Infinity;
+      for (let k=0;k<96;k++){
+        const i = (rand()*rem.length)|0, q = centre(i);
+        const sc = prio(i)/(1 + Math.hypot(q.x-cur.x,q.y-cur.y)/G*0.025);
+        if (sc>ts){ts=sc; tgt=q;}
+      }
+      const ci = cellOf(cur), adh = fid*str[ci];
+      let best = null, bScore = -Infinity;
+      for (let n=0;n<24;n++){
+        const guided = n>=3 && n<16+fid*5 && str[ci]>0.08;
+        const ang = guided ? along(ci,head) + (rand()-0.5)*(0.3+loose)*(1-adh*0.85)
+                           : head + (rand()-0.5)*Math.PI*2;
+        const len = G*(guided ? 0.15+0.85*rand() : 0.35+1.65*rand())/(1+adh*1.5);
+        let end, th = ang;
+        if (n<3) end = tgt;
+        else if (guided && fid>0){
+          // on suit le champ de direction sur la longueur du geste
+          let q = cur; const st = Math.max(2, Math.min(24, Math.ceil(len/minStep)));
+          for (let k=0;k<st;k++){
+            const i = cellOf(q), f = along(i, th);
+            th += Math.atan2(Math.sin(f-th), Math.cos(f-th)) * fid * str[i];
+            q = inRect(q.x+Math.cos(th)*len/st, q.y+Math.sin(th)*len/st);
+          }
+          end = q;
+        } else end = inRect(cur.x+Math.cos(ang)*len, cur.y+Math.sin(ang)*len);
+        const d = Math.hypot(end.x-cur.x, end.y-cur.y);
+        if (d < minStep) continue;
+        const dirE = Math.atan2(end.y-cur.y, end.x-cur.x), ei = cellOf(end);
+        const endHead = guided && str[ei]>0.08 ? along(ei,dirE) + (rand()-0.5)*loose*0.8*(1-fid*0.9)
+                                              : dirE + (rand()-0.5)*(0.4+loose*2.8);
+        const hl = d*(0.16 + loose*0.42*(1-adh*0.8));
+        const c1 = inRect(cur.x+Math.cos(head)*hl, cur.y+Math.sin(head)*hl);
+        const c2 = inRect(end.x-Math.cos(endHead)*hl, end.y-Math.sin(endHead)*hl);
+        // note : passe-t-elle dans l'encre restante ? pénalité si elle traverse du blanc
+        const ns = Math.max(8, Math.min(160, Math.ceil(d/Math.min(cw,ch))));
+        let sc = 0;
+        for (let k=1;k<=ns;k++){ const i = cellOf(bez(cur,c1,c2,end,k/ns)); sc += prio(i) - (1-tone[i])*(0.35+fid*2.5); }
+        sc = sc/ns - d/G*0.025 + prio(ei)*0.18 + rand()*0.025*loose;
+        if (sc>bScore){ bScore=sc; best={c1,c2,end,d}; }
+      }
+      if (!best) break;
+      const { c1, c2, end, d } = best;
+      // dépôt d'encre le long de la courbe
+      const ns = Math.max(8, Math.min(512, Math.ceil(d*2/minStep)));
+      let prev = cur;
+      for (let k=1;k<=ns;k++){
+        const q = bez(cur,c1,c2,end,k/ns), L = Math.hypot(q.x-prev.x, q.y-prev.y);
+        drawn += L;
+        const gx = q.x/cw-0.5, gy = q.y/ch-0.5, ix=Math.floor(gx), iy=Math.floor(gy), fx=gx-ix, fy=gy-iy;
+        const inkAmt = L*sw/(cA*density);
+        for (let j=0;j<2;j++) for (let i=0;i<2;i++){
+          const id = clamp(iy+j,0,rows-1)*cols + clamp(ix+i,0,cols-1);
+          rem[id] = Math.max(-1, rem[id] - inkAmt*(i?fx:1-fx)*(j?fy:1-fy));
+        }
+        prev = q;
+      }
+      segs.push([cur, c1, c2, end]);
+      head = Math.atan2(end.y-c2.y, end.x-c2.x);
+      cur = end;
+    }
+    return { segs, offX, offY, rw, rh, PW, PH };
+  }
+
+  // ---------- Rendu (page A4, comme l'original) ----------
+  const out = $('out'), og = out.getContext('2d');
+  const PX_MM = 5;
+  function render(){
+    if (!srcCanvas) return;
+    const p = readParams();
+    drawPreview(srcCanvas, p);
+    $('prevLabel').textContent = $('cutout').checked && srcCanvas !== srcOriginal ? 'Image traitée · détourée' : 'Image traitée';
+    const t0 = performance.now();
+    const key = JSON.stringify({ ...p, width:0, color:0 }) + srcStamp;
+    const res = (lastPath && lastPath.key === key) ? lastPath : sketch(p);
+    lastPath = { ...res, p, key };
+    out.width = res.PW*PX_MM; out.height = res.PH*PX_MM;
+    $('stSize').textContent = `${res.PW} × ${res.PH} mm`;
+    og.fillStyle = '#fff'; og.fillRect(0,0,out.width,out.height);
+    if (res.segs.length){
+      og.save(); og.scale(PX_MM,PX_MM); og.translate(res.offX, res.offY);
+      og.strokeStyle = p.color; og.lineWidth = p.width; og.lineCap = og.lineJoin = 'round';
+      og.beginPath(); og.moveTo(res.segs[0][0].x, res.segs[0][0].y);
+      for (const [,a,b,c] of res.segs) og.bezierCurveTo(a.x,a.y,b.x,b.y,c.x,c.y);
+      og.stroke(); og.restore();
+    }
+    const nA = res.segs.length ? res.segs.length+1 : 0;
+    $('stPaths').textContent = nA ? '1' : '0';
+    $('stAnchors').textContent = nA.toLocaleString('fr-FR');
+    $('stPenups').textContent = '0';
+    $('stTime').textContent = `calculé en ${Math.round(performance.now()-t0)} ms`;
+    $('stats').textContent = '';
+    $('dlSvg').disabled = $('dlPng').disabled = false;
+  }
+
+  // ---------- Export ----------
+  // Dans l'aperçu claude.ai, les téléchargements passent par la capacité « downloads » ;
+  // ouvert directement dans le navigateur, on utilise un lien classique.
+  let dlCap = null;
+  try { if (window.claude && window.claude.use) window.claude.use("downloads").then(d => { dlCap = d; }).catch(()=>{}); } catch(e){}
+  async function download(blob, name){
+    if (dlCap){
+      try { await dlCap.save({ filename:name, data:blob }); }
+      catch(e){ if (e && e.code !== 'declined') alertBox("Téléchargement impossible ici (" + (e.code||e) + "). Ouvre le fichier HTML dans Chrome."); }
+      return;
+    }
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 2000);
+  }
+  function alertBox(msg){ $('stats').textContent = msg; }
+  $('dlSvg').onclick = () => {
+    const { segs, offX, offY, p, PW, PH } = lastPath; if (!segs.length) return;
+    const f = n => n.toFixed(3), P = q => `${f(q.x+offX)} ${f(q.y+offY)}`;
+    let d = `M${P(segs[0][0])}`;
+    for (const [,a,b,c] of segs) d += `C${P(a)} ${P(b)} ${P(c)}`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${PW}mm" height="${PH}mm" viewBox="0 0 ${PW} ${PH}"><path d="${d}" fill="none" stroke="${p.color}" stroke-width="${p.width}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    download(new Blob([svg],{type:'image/svg+xml'}), 'continuous-sketch.svg');
+  };
+  $('dlPng').onclick = () => out.toBlob(b => download(b, 'continuous-sketch.png'));
+})();
+</script>
+</body>
+</html>
