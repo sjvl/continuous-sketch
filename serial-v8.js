@@ -224,11 +224,12 @@ function binaryProtocol(c){
 
 /**
  * Copie le G-code sur la SD (sketch.gco) et lance le dessin.
- * onStatus(texte) : avancement ; signal : AbortSignal pour annuler la copie.
+ * onStatus(texte) : avancement ; signal : AbortSignal pour annuler la copie ;
+ * port : un port déjà choisi (par ex. WebUsbFtdi sur Android), sinon port Web Serial.
  */
-async function sendToSd(gcode, { onStatus = () => {}, signal } = {}){
+async function sendToSd(gcode, { onStatus = () => {}, signal, port: given } = {}){
   const raw = new TextEncoder().encode(gcode);
-  const port = await getPort();
+  const port = given || await getPort();
   onStatus('Connexion à la machine…');
   const c = await connect(port);
   const tBoot = performance.now();   // ouvrir le port redémarre la carte
