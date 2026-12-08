@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+
+<html lang="fr">
+<!-- gestion du transfert serial. c'est trèèèèèèèèèèèès long -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Continuous Sketch v8</title>
+<style>
+  :root { --ink:#111; --bg:#f6f5f2; --line:#ddd; --muted:#777; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  .app { display:grid; grid-template-columns: 300px 1fr 280px; height:100vh; }
+  aside.right { border-right:none; border-left:1px solid var(--line); display:flex; flex-direction:column; gap:16px; }
+  aside { border-right:1px solid var(--line); padding:20px; background:#fff; overflow:auto; }
+  h1 { font-size:20px; margin:0 0 4px; letter-spacing:-.01em; }
+  .sub { color:var(--muted); font-size:12px; margin:0 0 18px; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:22px 0 10px; }
+  .row { display:grid; grid-template-columns: 110px 1fr 46px; align-items:center; gap:8px; margin:8px 0; font-size:13px; }
+  .row input[type=range] { width:100%; accent-color: var(--ink); }
+  .row:has(select) { grid-template-columns:110px 1fr; }
+  select { font:inherit; font-size:12px; padding:3px 4px; border:1px solid var(--line); border-radius:6px; background:#fff; width:100%; }
+  .row output { text-align:right; font-variant-numeric: tabular-nums; color:#333; }
+  .row.check { grid-template-columns: 110px 1fr; }
+  button { font:inherit; font-size:13px; border:1px solid var(--ink); background:#fff; color:var(--ink); padding:9px 12px; border-radius:999px; cursor:pointer; }
+  button.primary { background:var(--ink); color:#fff; }
+  button:disabled { opacity:.4; cursor:default; }
+  .btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  main { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; gap:10px; overflow:auto; }
+  .stage { display:flex; gap:20px; flex-wrap:wrap; justify-content:center; align-items:flex-start; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .card p { margin:0 0 8px; font-size:12px; color:var(--muted); }
+  video { width:100%; aspect-ratio:4/3; object-fit:cover; border-radius:6px; transform:scaleX(-1); background:#222; display:block; }
+  video[hidden], .err[hidden] { display:none; }
+  #flip { display:none; padding:8px 12px; }
+  #out { display:block; width:auto; height:auto; max-height:calc(100vh - 80px); max-width:100%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.08), 0 0 0 1px #ddd; }
+  .stats { font-size:12px; color:var(--muted); font-variant-numeric: tabular-nums; }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:14px; padding:14px 18px; min-width:200px; }
+  .panel dl { margin:0; display:grid; grid-template-columns:auto auto; gap:10px 24px; }
+  .panel dt { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size:11px; letter-spacing:.14em; color:#888; text-transform:uppercase; align-self:center; }
+  .panel dd { margin:0; text-align:right; font-weight:600; font-size:15px; font-variant-numeric: tabular-nums; }
+  .panel .time { margin-top:10px; font-size:11px; color:#999; text-align:right; }
+  .err { color:#b00; font-size:13px; max-width:320px; }
+  label.file { font-size:12px; color:var(--muted); cursor:pointer; text-decoration:underline; }
+  input[type=color] { width:100%; height:26px; border:none; background:none; padding:0; }
+  .panel { min-width:0; }
+  #prev { display:block; width:100%; height:auto; background:#fff; border-radius:4px; box-shadow:0 0 0 1px #e4e4e4; }
+  .prevhint { font-size:11px; color:#999; margin:8px 0 0 !important; }
+  @media (max-width: 1000px){
+    /* mobile : (pas de titre) dessin → boutons photo → image traitée → size → réglages */
+    .app{ display:flex; flex-direction:column; height:auto; }
+    aside, aside.right, .capture{ display:contents; }
+    .intro, .settings{ background:#fff; padding:20px; }
+    .intro{ display:none; }
+    main{ order:2; }
+    .shoot{ order:3; align-self:center; width:calc(100% - 32px); max-width:360px; margin-bottom:16px; }
+    .shoot .btns{ margin-top:0; }
+    #prevCard{ order:4; }
+    #panel{ order:5; }
+    .settings{ order:6; border-top:1px solid var(--line); margin-top:16px; }
+    #prevCard, #panel{ align-self:center; width:calc(100% - 32px); max-width:360px; margin-bottom:16px; }
+    #out{ height:auto; width:100%; }
+    #flip{ display:inline-block; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="capture">
+    <div class="intro">
+    <h1>Continuous Sketch</h1>
+    <p class="sub">Des traits continus, à partir d'une photo. · v8 (v7 + transfert binaire compressé) · A5</p>
+    </div>
+
+    <div class="shoot">
+    <div class="btns">
+      <button id="startCam" class="primary">Activer la webcam</button>
+      <button id="snap" disabled>📸 Prendre la photo</button>
+      <button id="flip" disabled title="Changer de caméra" aria-label="Changer de caméra"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block"><path d="M3 7h3l2-3h8l2 3h3v12H3z"/><path d="M15.5 11.5A3.5 3.5 0 0 0 9 10.6"/><path d="M8.5 14.5A3.5 3.5 0 0 0 15 15.4"/><path d="M9 8.5v2.1h2.1"/><path d="M15 17.5v-2.1h-2.1"/></svg></button>
+    </div>
+    <p class="err" id="err" hidden style="margin-top:8px"></p>
+    <p class="sub" style="margin-top:8px"><label class="file">…ou importer une image (sur téléphone : prendre une photo)<input id="file" type="file" accept="image/*" hidden></label></p>
+    </div>
+    </div>
+
+    <div class="settings">
+    <h2>Image</h2>
+    <div class="row check" title="Luminosité, contraste, points noir et blanc et gamma calculés sur la photo (zone cadrée). Luminosité 0 et contraste 8 (neutres : les points noir/blanc font le travail) ; blanc juste au-dessus du seuil qui sépare le mieux clair et sombre (Otsu), noir au 1 % le plus sombre ; gris (gamma) pour éclaircir les tons moyens du sujet (leur médiane tombe à 65 % de blanc). Décocher = image brute (aucun traitement). Toucher un de ces réglages = manuel."><span>Image auto</span><label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted)"><input type="checkbox" id="autolevels"><span id="autoState">brut</span></label></div>
+    <div class="row"><span>Luminosité</span><input type="range" id="brightness" min="-100" max="100" value="0"><output></output></div>
+    <div class="row"><span>Contraste</span><input type="range" id="contrast" min="-100" max="100" value="0"><output></output></div>
+    <div class="row"><span>Point noir</span><input type="range" id="black" min="0" max="100" value="0"><output></output></div>
+    <div class="row"><span>Point blanc</span><input type="range" id="white" min="0" max="100" value="100"><output></output></div>
+    <div class="row" title="Le curseur gris des Niveaux de Photoshop : 1 = neutre, plus haut = tons moyens plus clairs (moins de trait), plus bas = plus foncés."><span>Gris (gamma)</span><input type="range" id="gamma" min="0.2" max="3" step="0.05" value="1"><output></output></div>
+    <div class="row check"><span>Inverser</span><input type="checkbox" id="invert"></div>
+    <div class="row check" title="Garde seulement la personne et remplace le décor par du blanc (détection locale, rien n'est envoyé)"><span>Détourer</span><label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted)"><input type="checkbox" id="cutout" checked><span id="cutoutState">garder la personne</span></label></div>
+
+    <h2>Page</h2>
+    <div class="row"><span>Format</span><select id="orient"><option value="a5p">A5 portrait (148 × 210)</option><option value="a5l">A5 paysage (210 × 148)</option></select></div>
+    <div class="row"><span>Cadrage</span><select id="fit"><option value="cover">Remplir (recadre)</option><option value="contain">Ajuster (photo entière)</option></select></div>
+    <div class="row"><span>Marge</span><input type="range" id="margin" min="0" max="40" step="1" value="10"><output></output></div>
+
+    <h2>Apparence</h2>
+    <div class="row"><span>Couleur</span><select id="color"><option value="#151515">Noir</option><option value="#aa2727">Rouge (#aa2727)</option><option value="#2f27aa">Bleu (#2f27aa)</option><option value="#27aa4e">Vert (#27aa4e)</option></select></div>
+    <div class="row" title="Épaisseur du trait à l'affichage et à l'export. Ne change pas le tracé."><span>Épaisseur</span><input type="range" id="width" min="0.05" max="2" step="0.05" value="0.25"><output></output></div>
+
+    <h2>Continuous Sketch</h2>
+    <div class="row" title="Encre déposée par mm de trait pour le calcul : plus lourd = ligne plus courte, moins d'ancrages. Ne change pas l'épaisseur affichée."><span>Poids</span><input type="range" id="weight" min="0.05" max="2" step="0.05" value="0.25"><output></output></div>
+    <div class="row" title="Plus de passages superposés dans les ombres"><span>Density</span><input type="range" id="density" min="10" max="150" value="95"><output></output></div>
+    <div class="row" title="Suit plus finement les détails de l'image"><span>Image Fidelity</span><input type="range" id="fidelity" min="0" max="100" value="95"><output></output></div>
+    <div class="row" title="Taille des gestes (mm)"><span>Gesture Size</span><input type="range" id="gesture" min="2" max="30" step="0.5" value="12.5"><output></output></div>
+    <div class="row" title="Caractère dessiné à la main"><span>Looseness</span><input type="range" id="loose" min="0" max="100" value="28"><output></output></div>
+    <div class="row" title="Encre donnée aux ruptures de la photo (là où elle change brusquement, même entre deux tons clairs : contour du visage, mâchoire, col…). Le trait les longe. 0 = v17."><span>Ruptures</span><input type="range" id="ruptures" min="0" max="100" value="60"><output></output></div>
+    <div class="row" title="Taille des ruptures prises en compte (mm sur la page) : petit = détails fins, grand = seulement les grandes formes, ignore la texture."><span>Échelle ruptures</span><input type="range" id="ruptScale" min="0.5" max="5" step="0.25" value="0.75"><output></output></div>
+    <div class="row" title="La ligne contourne les zones claires (peau) au lieu de les traverser : elle va chercher le sombre, plus près, et évite de passer par le clair. 0 = v3. Trop haut : les détails pâles (bouche, nez) disparaissent."><span>Évitement</span><input type="range" id="avoid" min="0" max="100" value="95"><output></output></div>
+    <div class="row" title="Longueur maximale d'un trait continu : au-delà, le stylo se lève et repart là où il manque le plus d'encre. Tout à droite (∞) = une seule ligne, comme la v4."><span>Longueur de trait</span><input type="range" id="strokeLen" min="20" max="1000" step="10" value="250"><output></output></div>
+    <div class="row" title="Relier les traits en une seule ligne, après coup : les traits sont réordonnés pour que chaque fin soit proche du début suivant. Droits = segments droits ; Courbes = le raccord prolonge la fin du trait et arrive dans le sens du suivant."><span>Raccords</span><select id="links"><option value="none">Non (traits séparés)</option><option value="straight">Droits</option><option value="curve" selected>Courbes</option></select></div>
+    <div class="row" title="Change le tracé sans changer l'image"><span>Seed</span><input type="range" id="seed" min="1" max="100" step="1" value="1"><output></output></div>
+
+    <div class="btns">
+      <button id="reset" title="Image brute : Luminosité 0 · Contraste 0 · Noir 0 · Blanc 100 · Gris 1 · Remplir · Marge 10mm · Épaisseur 0.25mm · Poids 0.25mm · Density 95 · Fidelity 95 · Gesture 12.5mm · Looseness 28 · Ruptures 60 · Échelle 0.75mm · Évitement 95 · Longueur de trait 250mm · Raccords courbes · Seed 1">Réglages par défaut</button>
+      <button id="preset1" class="primary" title="Contraste 8 · Point blanc 57 (hiver en ville, si Niveaux auto est décoché) · Remplir · Marge 10mm · Épaisseur 0.25mm · Poids 0.15mm · Density 85 · Fidelity 75 · Gesture 8.5mm · Looseness 60 · Seed 1">Mon preset</button>
+      <button id="dlSvg" disabled>Télécharger SVG</button>
+      <button id="dlPng" disabled>PNG</button>
+      <button id="dlGcode" disabled title="Makelangelo 5, machine A5 (mêmes réglages que plotter-slicer). Avant de lancer : poser le stylo à la main au home (G92, pas de homing). À la fin, le stylo reste où il est.">Télécharger G-code</button>
+      <button id="sendMachine" class="primary" disabled title="Branche la machine en USB (Chrome ou Edge). Le G-code est copié sur sa carte SD puis le dessin démarre depuis la SD : l'ordinateur peut ensuite être débranché. Avant : poser le stylo à la main au home.">Envoyer à la machine</button>
+    </div>
+    </div>
+  </aside>
+
+  <main>
+    <canvas id="out" width="1050" height="1485"></canvas>
+    <p class="stats" id="stats">Prends une photo ou importe une image pour commencer.</p>
+  </main>
+
+  <aside class="right">
+    <div class="panel" id="panel">
+      <dl>
+        <dt>Size</dt><dd id="stSize">148 × 210 mm</dd>
+        <dt>Trait</dt><dd id="stLen">–</dd>
+        <dt>Paths</dt><dd id="stPaths">–</dd>
+        <dt>Anchors</dt><dd id="stAnchors">–</dd>
+        <dt>Pen-ups</dt><dd id="stPenups">–</dd>
+      </dl>
+      <div class="time" id="stTime"></div>
+    </div>
+    <video id="video" autoplay playsinline muted hidden></video>
+    <div class="card" id="prevCard">
+      <p id="prevLabel">Image traitée</p>
+      <canvas id="prev" width="240" height="320"></canvas>
+      <p class="prevhint" id="prevHint">Ce que voit l'algorithme : noir et blanc, réglages Image, détourage et cadrage de la page.</p>
+    </div>
+  </aside>
+</div>
+
+<script src="sketch-v5.js"></script>
+<script src="gcode-v6.js"></script>
+<script src="serial-v8.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const DEFAULTS = { brightness:0, contrast:0, black:0, white:100, gamma:1, invert:false,
+                     orient:'a5p', fit:'cover', margin:10, color:'#151515', width:0.25, weight:0.25, density:95, fidelity:95, gesture:12.5, loose:28, seed:1, ruptures:60, ruptScale:0.75, avoid:95, strokeLen:250, links:'curve' };
+
+  let srcCanvas = null;     // photo capturée
+  let lastPath = null;
+  let srcStamp = 0;
+
+  // ---------- UI ----------
+  const controls = Object.keys(DEFAULTS);
+  function fmt(id, v){
+    if (id==='gesture' || id==='width' || id==='weight' || id==='margin' || id==='ruptScale') return v+'mm';
+    if (id==='strokeLen') return +v >= 1000 ? '∞' : v+'mm';
+    if (id==='gamma') return (+v).toFixed(2);
+    if (id==='seed' || id==='color') return v;
+    return v+'%';
+  }
+  function readParams(){
+    const p = {};
+    for (const k of controls){
+      const el = $(k);
+      p[k] = el.type==='checkbox' ? el.checked : (el.type==='color' || el.tagName==='SELECT' ? el.value : parseFloat(el.value));
+    }
+    return p;
+  }
+  function syncOutputs(){
+    for (const k of controls){
+      const el = $(k); const o = el.parentElement.querySelector('output');
+      if (o) o.textContent = el.tagName==='SELECT' ? '' : el.type==='color' ? el.value : fmt(k, el.value);
+    }
+  }
+  let t = null;
+  function schedule(){ syncOutputs(); clearTimeout(t); t = setTimeout(render, 60); }
+  controls.forEach(k => { $(k).addEventListener('input', schedule); $(k).addEventListener('change', schedule); });
+  function applyPreset(P){
+    for (const k of controls){ const el=$(k); const v = (k in P) ? P[k] : DEFAULTS[k]; if (el.type==='checkbox') el.checked=v; else el.value=v; }
+    autoLevels();
+    schedule();
+  }
+
+  // ---------- Image automatique ----------
+  // luminosité 0, contraste 8 (neutres : linéaires, absorbés par les points noir/blanc) ;
+  // blanc = seuil d'Otsu + 0,12 (fond et peau passent au blanc), noir = 1er percentile ;
+  // gris (gamma) : la médiane des tons restés entre noir et blanc tombe à AUTO_MID (0,7 à 2,5).
+  // Tout est calculé sur la zone cadrée de la photo.
+  const AUTO_BRIGHTNESS = 0, AUTO_CONTRAST = 8;
+  const AUTO_MID = 0.65;   // 0,5 = gris moyen ; plus haut = tons moyens plus clairs
+  function autoLevels(){
+    if (!$('autolevels').checked || !srcCanvas) return;
+    $('brightness').value = AUTO_BRIGHTNESS; $('contrast').value = AUTO_CONTRAST;
+    const p = readParams(), d = pixels(), W = d.width;
+    const { sx0, sy0, sW, sH } = frameGeometry(p, d.width, d.height);
+    const step = Math.max(1, Math.round(Math.sqrt(sW*sH/250000)));
+    const h = new Float64Array(256); let n = 0;
+    for (let y=sy0|0; y<sy0+sH; y+=step) for (let x=sx0|0; x<sx0+sW; x+=step){
+      const k = (y*W+x)*4; h[Math.min(255, Math.round(0.2126*d.data[k]+0.7152*d.data[k+1]+0.0722*d.data[k+2]))]++; n++;
+    }
+    if (!n) return;
+    let sum = 0; for (let i=0;i<256;i++) sum += i*h[i];
+    let wB = 0, sB = 0, best = -1, th = 128;
+    for (let t=0;t<256;t++){ wB += h[t]; if (!wB) continue; const wF = n-wB; if (!wF) break; sB += t*h[t];
+      const v = wB*wF*(sB/wB - (sum-sB)/wF)**2; if (v > best){ best = v; th = t; } }
+    let c = 0, p01 = 0; for (let i=0;i<256;i++){ c += h[i]; if (c >= 0.01*n){ p01 = i; break; } }
+    const br = clamp(p.brightness/100,-1,1), ct = Math.max(0, 1+p.contrast/100);
+    const toSlider = L => Math.round(100*clamp((L + br - 0.5)*ct + 0.5, 0, 1));
+    const black = Math.min(98, toSlider(p01/255)), white = Math.min(100, Math.max(black+2, toSlider(th/255 + 0.12)));
+    // gris (gamma) : médiane des niveaux non écrêtés après noir/blanc → AUTO_MID
+    const bp = black/100, wp = white/100, mid = new Float64Array(256); let m = 0;
+    for (let i=0;i<256;i++){ const v = (toSlider(i/255)/100 - bp)/(wp - bp); if (v > 0 && v < 1){ mid[i] = h[i]; m += h[i]; } }
+    let gamma = 1;
+    if (m > 0.05*n){
+      let acc = 0, med = 0.5;
+      for (let i=0;i<256;i++){ acc += mid[i]; if (acc >= m/2){ med = clamp((toSlider(i/255)/100 - bp)/(wp - bp), 0.02, 0.98); break; } }
+      gamma = Math.round(clamp(Math.log(med)/Math.log(AUTO_MID), 0.7, 2.5)*20)/20;
+    }
+    $('black').value = black; $('white').value = white; $('gamma').value = gamma;
+    $('autoState').textContent = `noir ${black} · blanc ${white} · gris ${gamma.toFixed(2)}`;
+    syncOutputs();
+  }
+  // image brute : aucun traitement (la v4 marche mieux sans)
+  const RAW = { brightness:0, contrast:0, black:0, white:100, gamma:1 };
+  function setRaw(){
+    for (const k in RAW) $(k).value = RAW[k];
+    $('autoState').textContent = 'brut';
+    syncOutputs();
+  }
+  $('autolevels').addEventListener('change', () => {
+    if ($('autolevels').checked) autoLevels(); else setRaw();
+    schedule();
+  });
+  // toucher à un réglage Image = reprendre la main
+  ['brightness','contrast','black','white','gamma'].forEach(k => $(k).addEventListener('input', () => { $('autolevels').checked = false; $('autoState').textContent = 'manuel'; }));
+  // ce qui change la zone cadrée relance le calcul
+  ['orient','fit','margin'].forEach(k => $(k).addEventListener('input', autoLevels));
+  ['orient','fit'].forEach(k => $(k).addEventListener('change', autoLevels));
+  const MON_PRESET = { brightness:0, contrast:8, black:0, white:57, gamma:1, invert:false,
+                       fit:'cover', margin:10, color:'#151515', width:0.25,
+                       weight:0.15, density:85, fidelity:75, gesture:8.5, loose:60, seed:1 };
+  // les presets gardent le format choisi
+  $('reset').onclick = () => { $('autolevels').checked = false; $('autoState').textContent = 'brut'; applyPreset({ ...DEFAULTS, orient:$('orient').value }); };
+  $('preset1').onclick = () => applyPreset({ ...MON_PRESET, orient:$('orient').value });
+  syncOutputs();
+
+  // ---------- Webcam ----------
+  const video = $('video');
+  let facing = 'user', mirror = true;   // caméra avant par défaut ; miroir seulement pour celle-ci
+  async function startStream(){
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      $('err').hidden = false;
+      $('err').textContent = "Ce navigateur ne donne pas accès à la webcam ici. Ouvre le fichier HTML dans Chrome, ou importe une photo.";
+      return;
+    }
+    try {
+      if (video.srcObject) video.srcObject.getTracks().forEach(tr => tr.stop());
+      const stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ideal:facing}, width:{ideal:1280}, height:{ideal:960} }, audio:false });
+      video.srcObject = stream;
+      const fm = stream.getVideoTracks()[0]?.getSettings().facingMode;
+      mirror = fm ? fm !== 'environment' : facing === 'user';
+      $('snap').disabled = false; $('flip').disabled = false; $('err').hidden = true;
+      $('startCam').textContent = 'Webcam active'; $('startCam').disabled = true;
+    } catch(e) {
+      $('err').hidden = false;
+      const framed = window.self !== window.top;
+      $('err').textContent = framed
+        ? "La webcam est bloquée dans cet aperçu (" + e.name + "). Télécharge le fichier HTML et ouvre-le directement dans Chrome pour utiliser la webcam, ou importe une photo."
+        : "Impossible d'accéder à la webcam (" + e.name + "). Vérifie que le navigateur a le droit d'utiliser la caméra (icône dans la barre d'adresse, et Réglages Système › Confidentialité › Caméra sur Mac), ou importe une photo.";
+    }
+  }
+  $('startCam').onclick = startStream;
+  $('flip').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; startStream(); };
+  $('snap').onclick = () => {
+    const c = document.createElement('canvas');
+    c.width = video.videoWidth; c.height = video.videoHeight;
+    const g = c.getContext('2d');
+    if (mirror){ g.translate(c.width,0); g.scale(-1,1); }   // effet miroir comme l'aperçu (caméra avant)
+    g.drawImage(video,0,0);
+    setSource(c);
+  };
+  $('file').onchange = e => {
+    const f = e.target.files[0]; if (!f) return;
+    const img = new Image();
+    img.onload = () => { const c=document.createElement('canvas'); c.width=img.width; c.height=img.height; c.getContext('2d').drawImage(img,0,0); setSource(c); };
+    img.src = URL.createObjectURL(f);
+  };
+
+  // ---------- Détourage (MediaPipe Selfie Segmentation, en local dans le navigateur) ----------
+  let srcOriginal = null;
+  const MP_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/';
+  let segmenter = null, segBase = null;
+  function loadScript(url){ return new Promise((ok, ko) => { const s=document.createElement('script'); s.src=url; s.crossOrigin='anonymous'; s.onload=ok; s.onerror=()=>ko(new Error('script')); document.head.appendChild(s); }); }
+  async function getSegmenter(){
+    if (segmenter) return segmenter;
+    // fichiers servis avec la page si possible, sinon depuis le CDN jsDelivr
+    const bases = location.protocol.startsWith('http') ? ['./mp/', MP_CDN] : [MP_CDN];
+    for (const base of bases){
+      try {
+        if (!window.SelfieSegmentation) await loadScript(base + 'selfie_segmentation.js');
+        // sur claude.ai, le modèle est servi sous un autre nom (extensions limitées)
+        const alias = base === './mp/' ? { 'selfie_segmentation.tflite':'model.tflite.wasm', 'selfie_segmentation_landscape.tflite':'model_landscape.tflite.wasm', 'selfie_segmentation.binarypb':'graph.binarypb.wasm' } : {};
+        const seg = new window.SelfieSegmentation({ locateFile: f => base + (alias[f] || f) });
+        seg.setOptions({ modelSelection: 0, selfieMode: false });
+        await seg.initialize();
+        segmenter = seg; segBase = base; return seg;
+      } catch(e){ console.warn('segmentation', base, e); }
+    }
+    throw new Error('indisponible');
+  }
+  function segmentMask(seg, canvas){
+    return new Promise((ok, ko) => {
+      const timer = setTimeout(() => ko(new Error('délai dépassé')), 20000);
+      seg.onResults(r => { clearTimeout(timer); ok(r.segmentationMask); });
+      seg.send({ image: canvas }).catch(e => { clearTimeout(timer); ko(e); });
+    });
+  }
+  async function applyCutout(c){
+    const seg = await getSegmenter();
+    const mask = await segmentMask(seg, c);
+    const outC = document.createElement('canvas'); outC.width = c.width; outC.height = c.height;
+    const g = outC.getContext('2d');
+    // masque légèrement adouci, puis la photo seulement là où il y a la personne, sur fond blanc
+    g.filter = `blur(${Math.max(1, Math.round(c.width/400))}px)`;
+    g.drawImage(mask, 0, 0, c.width, c.height);
+    g.filter = 'none';
+    g.globalCompositeOperation = 'source-in';
+    g.drawImage(c, 0, 0);
+    g.globalCompositeOperation = 'destination-over';
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    g.globalCompositeOperation = 'source-over';
+    return outC;
+  }
+  let cutoutJob = 0;
+  async function setSource(c){
+    srcOriginal = c;
+    const job = ++cutoutJob;
+    if ($('cutout').checked){
+      $('cutoutState').textContent = 'détourage…';
+      try {
+        const cut = await applyCutout(c);
+        if (job !== cutoutJob) return;
+        srcCanvas = cut; $('cutoutState').textContent = 'garder la personne ✓';
+      } catch(e){
+        if (job !== cutoutJob) return;
+        srcCanvas = c;
+        $('cutoutState').textContent = 'indisponible ici';
+        $('stats').textContent = "Le détourage n'a pas pu se charger dans cette page. Ouvre le fichier HTML dans Chrome (avec Internet).";
+      }
+    } else {
+      srcCanvas = c; $('cutoutState').textContent = 'garder la personne';
+    }
+    srcStamp++; autoLevels(); render();
+  }
+
+  $('cutout').addEventListener('change', () => { if (srcOriginal) setSource(srcOriginal); else if ($('cutout').checked) getSegmenter().catch(()=>{}); });
+
+  // ---------- Utilitaires ----------
+  function mulberry32(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
+  const clamp = (v,a,b) => v<a?a:v>b?b:v;
+
+  // Bruit de valeur 1D lisse (pour le tremblement de la main)
+  function makeNoise(rand){
+    const N=256, v=new Float32Array(N); for(let i=0;i<N;i++) v[i]=rand()*2-1;
+    return x => { const i=Math.floor(x), f=x-i, s=f*f*(3-2*f); return v[i&255]*(1-s)+v[(i+1)&255]*s; };
+  }
+
+  // ---------- Moteur : sketch-v5.js (partagé avec le banc d'essai) ----------
+  const { toneAdjuster, frameGeometry } = window.SketchV5;
+
+  // ---------- Aperçu de l'image traitée ----------
+  const prev = $('prev'), pg = prev.getContext('2d', { willReadFrequently:true });
+  function drawPreview(source, p){
+    if (!source) return;
+    const SW = source.videoWidth || source.width, SH = source.videoHeight || source.height;
+    if (!SW || !SH) return;
+    const { sx0, sy0, sW, sH, rw, rh } = frameGeometry(p, SW, SH);
+    const W = 240, H = Math.max(1, Math.round(W*rh/rw));
+    if (prev.width !== W || prev.height !== H){ prev.width = W; prev.height = H; }
+    pg.save();
+    const flipX = source === video && mirror;
+    if (flipX){ pg.translate(W,0); pg.scale(-1,1); }   // miroir comme la photo prise
+    pg.drawImage(source, flipX ? SW-sx0-sW : sx0, sy0, sW, sH, 0, 0, W, H);
+    pg.restore();
+    const im = pg.getImageData(0,0,W,H), d = im.data, adj = toneAdjuster(p);
+    for (let i=0;i<d.length;i+=4){
+      const v = Math.round(adj((0.2126*d[i]+0.7152*d[i+1]+0.0722*d[i+2])/255)*255);
+      d[i]=d[i+1]=d[i+2]=v; d[i+3]=255;
+    }
+    pg.putImageData(im,0,0);
+  }
+  // en direct depuis la webcam tant qu'aucune photo n'est prise
+  let liveLast = 0;
+  function liveLoop(t){
+    if (video.srcObject && !srcOriginal && t - liveLast > 80){ liveLast = t; drawPreview(video, readParams()); }
+    requestAnimationFrame(liveLoop);
+  }
+  requestAnimationFrame(liveLoop);
+
+  let srcPixels = null, srcPixelsStamp = -1;
+  function pixels(){
+    if (srcPixelsStamp !== srcStamp){ srcPixels = srcCanvas.getContext('2d').getImageData(0,0,srcCanvas.width,srcCanvas.height); srcPixelsStamp = srcStamp; }
+    return srcPixels;
+  }
+  // curseur tout à droite = une seule ligne
+  const sketch = p => window.SketchV5.sketch({ ...p, strokeLen: p.strokeLen >= 1000 ? 0 : p.strokeLen }, pixels());
+
+  // ---------- Rendu (page A5) ----------
+  const out = $('out'), og = out.getContext('2d');
+  const PX_MM = 5;
+  function render(){
+    if (!srcCanvas) return;
+    const p = readParams();
+    drawPreview(srcCanvas, p);
+    $('prevLabel').textContent = $('cutout').checked && srcCanvas !== srcOriginal ? 'Image traitée · détourée' : 'Image traitée';
+    const t0 = performance.now();
+    const key = JSON.stringify({ ...p, width:0, color:0 }) + srcStamp;
+    const res = (lastPath && lastPath.key === key) ? lastPath : sketch(p);
+    lastPath = { ...res, p, key };
+    out.width = res.PW*PX_MM; out.height = res.PH*PX_MM;
+    $('stSize').textContent = `${res.PW} × ${res.PH} mm`;
+    og.fillStyle = '#fff'; og.fillRect(0,0,out.width,out.height);
+    if (res.segs.length){
+      og.save(); og.scale(PX_MM,PX_MM); og.translate(res.offX, res.offY);
+      og.strokeStyle = p.color; og.lineWidth = p.width; og.lineCap = og.lineJoin = 'round';
+      og.beginPath();
+      const st = new Set(res.starts);
+      res.segs.forEach(([s0,a,b,c], i) => { if (st.has(i)) og.moveTo(s0.x, s0.y); og.bezierCurveTo(a.x,a.y,b.x,b.y,c.x,c.y); });
+      og.stroke(); og.restore();
+    }
+    const nP = res.segs.length ? res.starts.length : 0, nA = res.segs.length + nP;
+    $('stPaths').textContent = nP.toLocaleString('fr-FR');
+    $('stLen').textContent = ((res.drawn + (res.linkLen||0))/1000).toFixed(1).replace('.', ',') + ' m';
+    $('stAnchors').textContent = nA.toLocaleString('fr-FR');
+    $('stPenups').textContent = Math.max(0, nP-1).toLocaleString('fr-FR');
+    $('stTime').textContent = `calculé en ${Math.round(performance.now()-t0)} ms`;
+    $('stats').textContent = '';
+    $('dlSvg').disabled = $('dlPng').disabled = $('dlGcode').disabled = $('sendMachine').disabled = false;
+  }
+
+  // ---------- Export ----------
+  // Dans l'aperçu claude.ai, les téléchargements passent par la capacité « downloads » ;
+  // ouvert directement dans le navigateur, on utilise un lien classique.
+  let dlCap = null;
+  try { if (window.claude && window.claude.use) window.claude.use("downloads").then(d => { dlCap = d; }).catch(()=>{}); } catch(e){}
+  async function download(blob, name){
+    if (dlCap){
+      try { await dlCap.save({ filename:name, data:blob }); }
+      catch(e){ if (e && e.code !== 'declined') alertBox("Téléchargement impossible ici (" + (e.code||e) + "). Ouvre le fichier HTML dans Chrome."); }
+      return;
+    }
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 2000);
+  }
+  function alertBox(msg){ $('stats').textContent = msg; }
+  function buildSvg(){
+    const { segs, starts, offX, offY, p, PW, PH } = lastPath; if (!segs.length) return null;
+    const f = n => n.toFixed(3), P = q => `${f(q.x+offX)} ${f(q.y+offY)}`;
+    // un <path> par trait, dans l'ordre du dessin
+    const paths = starts.map((s, k) => {
+      const e = k+1 < starts.length ? starts[k+1] : segs.length;
+      let d = `M${P(segs[s][0])}`;
+      for (let i=s;i<e;i++){ const [,a,b,c] = segs[i]; d += `C${P(a)} ${P(b)} ${P(c)}`; }
+      return `<path d="${d}"/>`;
+    }).join('');
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${PW}mm" height="${PH}mm" viewBox="0 0 ${PW} ${PH}"><g fill="none" stroke="${p.color}" stroke-width="${p.width}" stroke-linecap="round" stroke-linejoin="round">${paths}</g></svg>`;
+  }
+  $('dlSvg').onclick = () => {
+    const svg = buildSvg(); if (!svg) return;
+    download(new Blob([svg],{type:'image/svg+xml'}), 'continuous-sketch.svg');
+  };
+  $('dlPng').onclick = () => out.toBlob(b => download(b, 'continuous-sketch.png'));
+  // G-code : le SVG ci-dessus passe par le code de plotter-slicer (gcode-v6.js)
+  $('dlGcode').onclick = () => {
+    const svg = buildSvg(); if (!svg) return;
+    const { gcodeByColor, timeEstimationByColor } = window.PlotterGcode.svgToGcode(svg);
+    for (const [color, gcode] of Object.entries(gcodeByColor)){
+      download(new Blob([gcode],{type:'text/plain'}), `continuous-sketch-${color}.gcode`);
+      alertBox(`G-code ${color} · durée estimée ${timeEstimationByColor[color].formattedTime} · poser le stylo au home avant de lancer.`);
+    }
+  };
+  // Envoi à la machine : copie compressée sur sa carte SD par USB, puis lancement depuis la SD (serial-v8.js)
+  let sending = null;
+  $('sendMachine').onclick = async () => {
+    if (sending){ sending.abort(); return; }   // second clic pendant la copie = annuler
+    const svg = buildSvg(); if (!svg) return;
+    const { gcodeByColor, timeEstimationByColor } = window.PlotterGcode.svgToGcode(svg);
+    const [color, gcode] = Object.entries(gcodeByColor)[0];
+    sending = new AbortController();
+    $('sendMachine').textContent = 'Annuler l\'envoi';
+    try {
+      const r = await window.SdBinary.sendToSd(gcode, { onStatus: alertBox, signal: sending.signal });
+      alertBox(`Dessin lancé depuis la carte SD (${Math.round(r.bytes/1024)} Ko, compressés à ${Math.round(r.compressed/1024)} Ko, copiés en ${Math.round(r.seconds)} s, ${r.sinceBoot} s après la connexion · ${r.errors} renvoi(s) · durée estimée ${timeEstimationByColor[color].formattedTime}). Tu peux débrancher l'ordinateur ; ne renvoie rien avant la fin, ça redémarrerait la carte.`);
+    } catch(e){
+      alertBox('Envoi impossible : ' + (e && e.message || e));
+    } finally {
+      sending = null;
+      $('sendMachine').textContent = 'Envoyer à la machine';
+    }
+  };
+})();
+</script>
+</body>
+</html>
